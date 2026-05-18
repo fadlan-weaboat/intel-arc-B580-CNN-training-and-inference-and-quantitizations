@@ -1,0 +1,96 @@
+"""
+infer_int4.py - Fast inference from pre-saved INT4 weights
+===========================================================
+Run save_int4.py first to generate best_int4.pt, then:
+
+    python infer_int4.py
+
+No quantization happens here - weights are loaded directly from disk.
+"""
+
+import torch
+import torch.nn as nn
+from ultralytics import YOLO
+from quantization import fold_bn, quantize_int4
+
+
+# ======================================================================
+# CONFIG  <-- change your settings here
+# ======================================================================
+
+INT4_WEIGHTS = "F:\\traffic images\\yolov8_stuff\\models\\best_int4.pt"
+
+# ======================================================================
+
+
+def load_int4_model(int4_path: str = INT4_WEIGHTS) -> nn.Module:
+    """
+    Load a pre-quantized INT4 model directly from disk.
+    No BN folding, no quantization - just load and go.
+    """
+    if not torch.xpu.is_available():
+        raise RuntimeError("Intel XPU not available.")
+
+    if not __import__("os").path.exists(int4_path):
+        raise FileNotFoundError(
+            f"INT4 weights not found: {int4_path}\n"
+            f"Run save_int4.py first to generate them."
+        )
+
+    print(f"XPU: {torch.xpu.get_device_name(0)}")
+    print(f"Loading INT4 weights: {int4_path}\n")
+
+    checkpoint    = torch.load(int4_path, map_location="cpu", weights_only=False)
+    img_size      = checkpoint["img_size"]
+    group_size    = checkpoint["group_size"]
+    min_features  = checkpoint["min_features"]
+    source        = checkpoint["source_weights"]
+
+    print(f"  Source weights : {source}")
+    print(f"  IMG size       : {img_size}")
+    print(f"  Group size     : {group_size}")
+
+    # Rebuild the same architecture, then load the INT4 state dict
+    # (We need YOLO to give us the right layer structure before loading weights)
+    print(f"\nRebuilding architecture from: {source}")
+    model = YOLO(source).model.eval()
+    model = fold_bn(model)
+    model = quantize_int4(model, group_size=group_size, min_features=min_features)
+
+    print("\nLoading INT4 state dict...")
+    model.load_state_dict(checkpoint["model_state_dict"])
+    print("Loaded. No requantization was performed.")
+
+    print("\nMoving to XPU...")
+    model = model.to("xpu", dtype=torch.bfloat16)
+
+    print("Warming up...")
+    with torch.no_grad():
+        dummy = torch.randn(1, 3, img_size, img_size,
+                            device="xpu", dtype=torch.bfloat16)
+        model(dummy)
+    torch.xpu.synchronize()
+
+    print("Model ready.\n")
+    return model, img_size
+
+
+def run_inference(model: nn.Module, img_size: int) -> None:
+    """
+    Run inference on a dummy input.
+    Replace with your real image loading / pre-processing.
+    """
+    dummy = torch.randn(1, 3, img_size, img_size,
+                        device="xpu", dtype=torch.bfloat16)
+
+    with torch.no_grad():
+        out = model(dummy)
+
+    first = out[0] if isinstance(out, (list, tuple)) else out
+    print(f"Output shape : {first.shape}")
+    print(f"Output dtype : {first.dtype}")
+
+
+if __name__ == "__main__":
+    model, img_size = load_int4_model()
+    run_inference(model, img_size)

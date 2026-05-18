@@ -1,0 +1,9 @@
+train: F:/traffic images/master_traffic_violation_dataset/train/images
+val:   F:/traffic images/master_traffic_violation_dataset/test/images
+
+nc: 4
+names: ['Plate', 'WithHelmet', 'WithoutHelmet', 'TripleRiding']
+
+# Note: train.py offsets class IDs by +1 internally to reserve index 0
+# for __background__, which Faster R-CNN requires.
+# Internal mapping: 0=background, 1=Plate, 2=WithHelmet, 3=WithoutHelmet, 4=TripleRiding

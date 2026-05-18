@@ -1,0 +1,89 @@
+"""
+infer_raw.py - Inference with selectable precision
+====================================================
+No quantization. Loads best.pt and casts to whatever precision you set.
+
+    python infer_raw.py
+"""
+
+import torch
+from ultralytics import YOLO
+
+
+# ======================================================================
+# CONFIG  <-- change your settings here
+# ======================================================================
+
+WEIGHTS   = "F:\\traffic images\\yolov8_stuff\\models\\best32bit.pt"
+IMG_SIZE  = 640
+DEVICE    = "xpu"    # "xpu" / "cpu"
+
+# Pick one:
+#   "fp32"   - 32-bit float  (highest accuracy, most memory)
+#   "fp16"   - 16-bit float  (good accuracy, half the memory of fp32)
+#   "bf16"   - bfloat16      (same memory as fp16, better range, native on Arc)
+#   "int8"   - 8-bit integer (lighter, slight accuracy drop)
+PRECISION = "bf16"
+
+# ======================================================================
+
+DTYPE_MAP = {
+    "fp32": torch.float32,
+    "fp16": torch.float16,
+    "bf16": torch.bfloat16,
+    "int8": None,   # handled separately via torch.quantization
+}
+
+
+def load_model(weights: str = WEIGHTS,
+               device: str = DEVICE,
+               precision: str = PRECISION):
+
+    if precision not in DTYPE_MAP:
+        raise ValueError(f"Unknown precision '{precision}'. "
+                         f"Choose from: {list(DTYPE_MAP.keys())}")
+
+    print(f"Loading  : {weights}")
+    print(f"Device   : {device.upper()}")
+    print(f"Precision: {precision.upper()}\n")
+
+    model = YOLO(weights).model.eval()
+
+    if precision == "int8":
+        # Dynamic INT8 quantization (CPU only - XPU falls back to CPU for this)
+        print("Applying dynamic INT8 quantization...")
+        model = model.to("cpu")
+        model = torch.quantization.quantize_dynamic(
+            model,
+            {torch.nn.Linear, torch.nn.Conv2d},
+            dtype=torch.qint8,
+        )
+        print("INT8 model ready (running on CPU).\n")
+        return model, "cpu"
+
+    dtype = DTYPE_MAP[precision]
+    model = model.to(device=device, dtype=dtype)
+    print(f"Model ready on {device.upper()} in {precision.upper()}.\n")
+    return model, device
+
+
+def run_inference(model, device: str) -> None:
+    """
+    Run inference on a dummy input.
+    Replace with your real image path, webcam, or video source.
+    """
+    dtype = next(model.parameters()).dtype
+    dummy = torch.randn(1, 3, IMG_SIZE, IMG_SIZE, device=device, dtype=dtype)
+
+    with torch.no_grad():
+        out = model(dummy)
+
+    first = out[0] if isinstance(out, (list, tuple)) else out
+    print(f"Output shape : {first.shape}")
+    print(f"Output dtype : {first.dtype}")
+    print(f"Output device: {first.device}")
+
+
+if __name__ == "__main__":
+    model, device = load_model()
+    run_inference(model, device)

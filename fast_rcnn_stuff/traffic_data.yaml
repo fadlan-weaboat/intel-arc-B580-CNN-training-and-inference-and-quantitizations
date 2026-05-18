@@ -1,0 +1,5 @@
+train: F:/traffic images/master_traffic_violation_dataset/train/images
+val:   F:/traffic images/master_traffic_violation_dataset/test/images
+
+nc: 4
+names: ['Plate', 'WithHelmet', 'WithoutHelmet', 'TripleRiding']

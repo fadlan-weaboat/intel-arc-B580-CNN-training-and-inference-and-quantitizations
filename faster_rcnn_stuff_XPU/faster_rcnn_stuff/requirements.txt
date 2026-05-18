@@ -1,0 +1,7 @@
+torch>=2.1.0
+torchvision>=0.16.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+
+# Optional – only needed for Intel XPU support
+# intel-extension-for-pytorch>=2.1.0

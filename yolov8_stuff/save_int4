@@ -1,0 +1,79 @@
+"""
+save_int4.py - Convert and save BF16 weights to INT4
+=====================================================
+Run this once after training completes:
+
+    python save_int4.py
+
+Loads best.pt (BF16), folds BN, quantizes to INT4, saves to disk.
+"""
+
+import os
+import torch
+import torch.nn as nn
+from ultralytics import YOLO
+from quantization import fold_bn, quantize_int4
+
+
+# ======================================================================
+# CONFIG  <-- change your settings here
+# ======================================================================
+
+BF16_WEIGHTS = "F:\\traffic images\\yolov8_stuff\\runs\\detect\\models\\train\\weights\\best.pt"   # input:  trained BF16 model
+INT4_OUTPUT  = "F:\\traffic images\\yolov8_stuff\\models\\best_int4.pt"            # output: quantized INT4 model
+
+IMG_SIZE     = 640
+GROUP_SIZE   = 32
+MIN_FEATURES = 16
+
+# ======================================================================
+
+
+def convert_and_save(
+    bf16_path: str = BF16_WEIGHTS,
+    int4_path: str = INT4_OUTPUT,
+):
+    if not torch.xpu.is_available():
+        raise RuntimeError("Intel XPU not available.")
+
+    print(f"Loading BF16 weights: {bf16_path}")
+    model = YOLO(bf16_path).model.eval()
+
+    print("\nFolding BatchNorm into Conv weights...")
+    model = fold_bn(model)
+
+    print(f"\nQuantizing to INT4 (group_size={GROUP_SIZE}, min_features={MIN_FEATURES})...")
+    model = quantize_int4(model, group_size=GROUP_SIZE, min_features=MIN_FEATURES)
+
+    # Verify on XPU before saving
+    print("\nVerifying on XPU...")
+    model = model.to("xpu", dtype=torch.bfloat16)
+    with torch.no_grad():
+        dummy = torch.randn(1, 3, IMG_SIZE, IMG_SIZE,
+                            device="xpu", dtype=torch.bfloat16)
+        model(dummy)
+    torch.xpu.synchronize()
+    print("Verification passed.")
+
+    # Move back to CPU before saving so the file isn't device-locked
+    model = model.to("cpu")
+
+    print(f"\nSaving INT4 model to: {int4_path}")
+    torch.save({
+        "model_state_dict": model.state_dict(),
+        "img_size":         IMG_SIZE,
+        "group_size":       GROUP_SIZE,
+        "min_features":     MIN_FEATURES,
+        "source_weights":   bf16_path,
+    }, int4_path)
+
+    size_mb  = os.path.getsize(int4_path) / 1024 / 1024
+    bf16_mb  = os.path.getsize(bf16_path) / 1024 / 1024
+    print(f"\nDone!")
+    print(f"  BF16 file size : {bf16_mb:.1f} MB")
+    print(f"  INT4 file size : {size_mb:.1f} MB")
+    print(f"  Reduction      : {(1 - size_mb / bf16_mb) * 100:.0f}%")
+
+
+if __name__ == "__main__":
+    convert_and_save()
